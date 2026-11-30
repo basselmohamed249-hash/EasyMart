@@ -1,0 +1,29 @@
+class Theme:
+    NAVY = "#172E52"
+
+    PRIMARY = "#047857"
+    PRIMARY_HOVER = "#065F46"
+
+    BG = "#F1F5F9"
+    WHITE = "#FFFFFF"
+
+    TEXT = "#0F172A"
+    GRAY = "#64748B"
+    BORDER = "#E2E8F0"
+
+    SUCCESS = "#047857"
+    SUCCESS_BG = "#ECFDF5"
+
+    DANGER = "#DC2626"
+    DANGER_HOVER = "#B91C1C"
+
+    WARNING = "#B45309"
+
+    SECONDARY = "#E2E8F0"
+    SECONDARY_HOVER = "#CBD5E1"
+
+    SIDEBAR_TEXT = "#CBD5E1"
+    DISCOUNT_BG = "#DCFCE7"
+
+    FONT = "Segoe UI"
+    RADIUS = 12
