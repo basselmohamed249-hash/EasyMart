@@ -5,6 +5,7 @@ import customtkinter as ctk
 from dialogs import MessageBox as messagebox, Toast
 from pathlib import Path
 import sqlite3
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from database import DB_PATH, open_database
 from PIL import Image
 from cart import Cart
@@ -39,6 +40,14 @@ ASSETS = Path(__file__).parent / "assets"
 
 def money(value):
     return f"{value:,.2f} EGP"
+
+
+def format_quantity(quantity, unit):
+    if unit == "g":
+        if quantity >= 1000:
+            return f"{quantity / 1000:g} kg"
+        return f"{quantity} g"
+    return f"{quantity} pcs"
 
 
 class EasyMart(ctk.CTk):
@@ -456,24 +465,196 @@ class EasyMart(ctk.CTk):
             ).pack(anchor="w", padx=15, pady=5)
 
             self.label(
-                card, money(product.price), 12, GRAY
+                card, money(product.price) + "/" + product.unit, 12, GRAY
             ).pack(anchor="w", padx=15)
 
             self.label(
                 card,
-                money(product.get_price_after_discount()),
+                money(product.get_price_after_discount()) + "/" + product.unit,
                 20, NAVY, True
             ).pack(anchor="w", padx=15)
 
             self.button(
-                card, "Add to Cart",
+                card, "Select Weight" if product.sold_by_weight else "Add to Cart",
                 lambda p=product: self.add_product(p)
             ).pack(fill="x", padx=15, pady=15)
 
     def add_product(self, product):
+        if product.sold_by_weight:
+            self.select_weight(product)
+            return
+
         self.cart.add(product)
         self.refresh_cart_count()
         Toast.show(self, product.name)
+
+    def select_weight(self, product, current=None):
+        window = ctk.CTkToplevel(self)
+        window.title("Select Weight")
+        window.geometry("420x540")
+        window.configure(fg_color=BG)
+        window.resizable(False, False)
+        window.transient(self)
+        window.grab_set()
+
+        self.label(
+            window, product.name, 24, NAVY, True
+        ).pack(pady=(25, 10))
+
+        self.label(
+            window,
+            money(product.get_price_after_discount()) + "/kg",
+            18, GREEN, True
+        ).pack(pady=5)
+
+        unit = ctk.StringVar(value="kg")
+        weight = ctk.StringVar(
+            value=str(current / 1000) if current else "0"
+        )
+
+        self.label(window, "Enter Weight").pack(pady=(15, 5))
+
+        ctk.CTkEntry(
+            window, textvariable=weight, height=42
+        ).pack(fill="x", padx=30, pady=5)
+
+        ctk.CTkSegmentedButton(
+            window, values=["g", "kg"],
+            variable=unit
+        ).pack(pady=10)
+
+        def grams():
+            try:
+                value = Decimal(weight.get().strip())
+
+                if not value.is_finite() or value <= 0:
+                    raise ValueError()
+
+                if unit.get() == "kg":
+                    value *= 1000
+
+                if value > 100000 or value != value.to_integral_value():
+                    raise ValueError()
+
+                return int(value)
+            except (InvalidOperation, ValueError):
+                raise ValueError(
+                    "Enter a valid weight from 1g to 100kg."
+                )
+
+        def preset(value):
+            try:
+                existing = Decimal(weight.get().strip() or "0")
+                if not existing.is_finite() or existing < 0:
+                    raise ValueError()
+            except (InvalidOperation, ValueError):
+                existing = Decimal(0)
+
+            increment = Decimal(value)
+
+            if unit.get() == "kg":
+                increment /= Decimal(1000)
+
+            weight.set(format(existing + increment, "f"))
+
+        options = ctk.CTkFrame(window, fg_color="transparent")
+        options.pack(pady=10)
+
+        for label, value in [
+            ("+250g", 250), ("+500g", 500), ("+1kg", 1000)
+        ]:
+            ctk.CTkButton(
+                options, text=label, width=95,
+                command=lambda v=value: preset(v)
+            ).pack(side="left", padx=4)
+
+        ctk.CTkButton(
+            window,
+            text="Reset Weight",
+            fg_color=Theme.DANGER,
+            hover_color=Theme.DANGER_HOVER,
+            command=lambda: weight.set("0")
+        ).pack(pady=5)
+
+        price_label = self.label(
+            window, "", 22, GREEN, True
+        )
+        price_label.pack(pady=15)
+
+        def refresh(*args):
+            try:
+                price_label.configure(
+                    text=money(product.calculate_price(grams()))
+                )
+            except ValueError:
+                price_label.configure(text="Invalid weight")
+
+        weight.trace_add("write", refresh)
+        previous_unit = unit.get()
+
+        def convert_unit(*args):
+            nonlocal previous_unit
+
+            new_unit = unit.get()
+
+            if new_unit == previous_unit:
+                return
+
+            try:
+                value = Decimal(weight.get().strip())
+
+                if not value.is_finite():
+                    raise ValueError()
+
+                if previous_unit == "kg" and new_unit == "g":
+                    value *= Decimal(1000)
+
+                elif previous_unit == "g" and new_unit == "kg":
+                    value /= Decimal(1000)
+
+                weight.set(format(value, "f"))
+
+            except (InvalidOperation, ValueError):
+                weight.set("0")
+
+            previous_unit = new_unit
+            refresh()
+
+        unit.trace_add("write", convert_unit)
+
+        def confirm():
+            try:
+                quantity = grams()
+            except ValueError as error:
+                messagebox.showerror(
+                    "Invalid Weight", str(error), parent=window
+                )
+                return
+
+            if current is None:
+                self.cart.add(product, quantity)
+            else:
+                self.cart.update_quantity(product.id, quantity)
+
+            window.destroy()
+            self.refresh_cart_count()
+
+            if current is not None:
+                self.show_cart()
+            else:
+                Toast.show(self, product.name)
+
+        self.button(
+            window,
+            "Update Weight" if current is not None else "Add to Cart",
+            confirm
+        ).pack(fill="x", padx=30, pady=10)
+
+        self.button(
+            window, "Cancel", window.destroy
+        ).pack(fill="x", padx=30, pady=5)
+
+        refresh()
 
     def summary(self, parent):
         frame = self.card(parent)
@@ -543,26 +724,37 @@ class EasyMart(ctk.CTk):
 
             self.label(
                 row,
-                money(product.get_price_after_discount()
-                      * quantity),
+                money(product.calculate_price(quantity)),
                 15, NAVY, True
             ).pack(side="right", padx=15)
 
-            ctk.CTkButton(
-                row, text="+", width=32,
-                command=lambda p=product, q=quantity:
-                    self.change_quantity(p.id, q + 1)
-            ).pack(side="right", padx=5)
+            if product.sold_by_weight:
+                self.button(
+                    row, "Edit Weight",
+                    lambda p=product, q=quantity:
+                        self.select_weight(p, q)
+                ).pack(side="right", padx=5)
 
-            self.label(
-                row, str(quantity)
-            ).pack(side="right", padx=5)
+                self.label(
+                    row, format_quantity(quantity, "g")
+                ).pack(side="right", padx=5)
 
-            ctk.CTkButton(
-                row, text="-", width=32,
-                command=lambda p=product, q=quantity:
-                    self.change_quantity(p.id, q - 1)
-            ).pack(side="right", padx=5)
+            else:
+                ctk.CTkButton(
+                    row, text="+", width=32,
+                    command=lambda p=product, q=quantity:
+                        self.change_quantity(p.id, q + 1)
+                ).pack(side="right", padx=5)
+
+                self.label(
+                    row, str(quantity)
+                ).pack(side="right", padx=5)
+
+                ctk.CTkButton(
+                    row, text="-", width=32,
+                    command=lambda p=product, q=quantity:
+                        self.change_quantity(p.id, q - 1)
+                ).pack(side="right", padx=5)
 
         self.summary(self.content)
 
@@ -851,12 +1043,18 @@ class EasyMart(ctk.CTk):
         for item in get_order_details(order["id"]):
             self.label(
                 items,
-                f"{item['product_name']} x {item['quantity']}"
+                f"{item['product_name']} | " +
+                format_quantity(item["quantity"], item["quantity_unit"])
             ).pack(anchor="w", padx=10, pady=(10, 0))
 
             self.label(
                 items,
-                money(item["unit_price"] * item["quantity"]),
+                money(float(
+                    (Decimal(str(item["unit_price"]))
+                     * Decimal(item["quantity"])
+                     / (1000 if item["quantity_unit"] == "g" else 1))
+                    .quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                )),
                 14, GREEN
             ).pack(anchor="w", padx=10)
 

@@ -96,6 +96,17 @@ def initialize_database():
                     f"{name} TEXT DEFAULT '{default}'"
                 )
 
+        detail_columns = {
+            row[1] for row in
+            conn.execute("PRAGMA table_info(order_details)")
+        }
+
+        if "quantity_unit" not in detail_columns:
+            conn.execute(
+                "ALTER TABLE order_details ADD COLUMN "
+                "quantity_unit TEXT NOT NULL DEFAULT 'piece'"
+            )
+
         order_columns = {
             row[1] for row in
             conn.execute("PRAGMA table_info(orders)")
@@ -245,14 +256,15 @@ def save_order(
             conn.execute("""
                 INSERT INTO order_details
                 (order_id, product_id, product_name,
-                 quantity, unit_price)
-                VALUES (?, ?, ?, ?, ?)
+                 quantity, unit_price, quantity_unit)
+                VALUES (?, ?, ?, ?, ?, ?)
             """, (
                 order_id,
                 product.id,
                 product.name,
                 item["quantity"],
-                product.get_price_after_discount()
+                product.get_price_after_discount(),
+                "g" if product.sold_by_weight else "piece"
             ))
 
     return order_id
